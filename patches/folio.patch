@@ -1,0 +1,919 @@
+diff --git c/CMakeLists.txt w/CMakeLists.txt
+index 5ef1ac7..0fa3625 100644
+--- c/CMakeLists.txt
++++ w/CMakeLists.txt
+@@ -118,6 +118,8 @@ if(BUILD_TESTING)
+   folio_add_test(NAME test_theme_chooser SOURCES tests/test_theme_chooser.cpp)
+   add_dependencies(test_theme_chooser folio)
+   folio_add_test(NAME test_i18n SOURCES tests/test_i18n.cpp)
++  folio_add_test(NAME test_zoro SOURCES tests/test_zoro.cpp)
++  target_compile_definitions(test_zoro PRIVATE FOLIO_ZORO_QML="${CMAKE_SOURCE_DIR}/src/ZoroDeck.qml")
+ endif()
+ 
+ # `cmake --install build` (with DESTDIR for a package) puts Folio where a
+diff --git c/src/FileTile.qml w/src/FileTile.qml
+index 822572c..30e14af 100644
+--- c/src/FileTile.qml
++++ w/src/FileTile.qml
+@@ -39,7 +39,26 @@ Item {
+ 
+     // Pictures and drawings round their corners with the theme: square on
+     // Omarchy's default, softly rounded on themes that round windows.
+-    readonly property real iconRadius: Math.min(10, theme.radius)
++    readonly property real iconRadius: theme.zoroEnabled ? 12 : Math.min(10, theme.radius)
++
++    Rectangle {
++        visible: theme.zoroEnabled
++        x: 13; y: 10
++        width: tile.width - 26; height: tile.height - 20
++        radius: 14
++        z: -1
++        gradient: Gradient {
++            GradientStop { position: 0; color: tile.current || tile.dropLit ? "#244437" : hover.hovered ? "#21332c" : "#18251f" }
++            GradientStop { position: 1; color: tile.current || tile.dropLit ? "#162e24" : "#101b18" }
++        }
++        border.width: 1
++        border.color: tile.current || tile.dropLit ? theme.accent : hover.hovered ? "#55735d" : "#2a3b31"
++        Rectangle {
++            x: 13; y: 13; width: 14; height: 2; radius: 1
++            color: tile.isDir ? "#b6ca9b" : tile.kindColor
++            opacity: 0.8
++        }
++    }
+ 
+     // The badge and stand-in color for each kind, from the theme's palette.
+     readonly property color kindColor: kind === "pdf" ? theme.red
+@@ -211,7 +230,26 @@ Item {
+     Component {
+         id: folderArt
+ 
++        Item {
++            width: 128
++            height: 92
++        Image {
++            visible: theme.zoroEnabled
++            anchors.centerIn: parent
++            width: 82; height: 82
++            source: theme.zoroEnabled ? theme.zoroArtwork + "icons/" +
++                (tile.name.toLowerCase() === "documents" ? "folder-documents.svg" :
++                 tile.name.toLowerCase() === "downloads" ? "folder-download.svg" :
++                 tile.name.toLowerCase() === "pictures" ? "folder-images.svg" :
++                 tile.name.toLowerCase() === "music" ? "folder-music.svg" :
++                 tile.name.toLowerCase() === "videos" ? "folder-videos.svg" :
++                 /^(projects|work|code)$/.test(tile.name.toLowerCase()) ? "folder-development.svg" : "folder.svg") : ""
++            fillMode: Image.PreserveAspectFit
++            scale: hover.hovered ? 1.06 : 1
++            Behavior on scale { NumberAnimation { duration: 180 } }
++        }
+         Shape {
++            visible: !theme.zoroEnabled
+             width: 128
+             height: 92
+             preferredRendererType: Shape.CurveRenderer
+@@ -225,6 +263,7 @@ Item {
+                 PathSvg { path: tile.folderPath(tile.iconRadius) }
+             }
+         }
++        }
+     }
+ 
+     Component {
+diff --git c/src/FolderPane.qml w/src/FolderPane.qml
+index dfc6a4f..7f3c75e 100644
+--- c/src/FolderPane.qml
++++ w/src/FolderPane.qml
+@@ -71,7 +71,8 @@ FocusScope {
+     // Whether a path is being typed in the pane's bar.
+     readonly property bool editingPath: pathBar.editing
+     // Whether a modal dialog or the shortcuts overlay covers the pane.
+-    readonly property bool modalOpen: asking || (!!host && (!!host.helpVisible || !!host.chooserAsking))
++    readonly property bool modalOpen: asking || (!!host && (!!host.helpVisible || !!host.chooserAsking
++                                      || (theme.zoroEnabled && !!host.zoroPreviewOpen)))
+     readonly property bool typing: modalOpen || pathBar.editing || pathBar.searchFocused || (!!host && !!host.chooserTyping)
+     // Whether one of the pane's dialogs is up, waiting on an answer.
+     readonly property bool asking: (!!dialogLoader.item && dialogLoader.item.visible)
+@@ -680,6 +681,7 @@ FocusScope {
+     // the sidebar is on the right.
+     PathBar {
+         id: pathBar
++        y: theme.zoroEnabled && pane.host && pane.host.zoroVisible ? -pane.host.zoroHero : 0
+         x: LayoutMirroring.enabled ? 0 : -pane.barLeft
+         width: pane.barLeft + pane.width
+         onEditDone: pane.focusView()
+diff --git c/src/FolioText.qml w/src/FolioText.qml
+index 9001b5e..4edc5c3 100644
+--- c/src/FolioText.qml
++++ w/src/FolioText.qml
+@@ -6,7 +6,7 @@ import QtQuick
+ // otherwise, so filenames and messages with "<" or "&" never parse as markup.
+ Text {
+     property real size: 13
+-    font.family: theme.fontFamily
+-    font.pixelSize: Math.round(size * theme.textScale)
++    font.family: theme.zoroEnabled ? "Adwaita Sans" : theme.fontFamily
++    font.pixelSize: Math.round(size * (theme.zoroEnabled ? Math.max(0.95, theme.textScale) : theme.textScale))
+     textFormat: Text.PlainText
+ }
+diff --git c/src/Main.qml w/src/Main.qml
+index 46b9f02..35c882c 100644
+--- c/src/Main.qml
++++ w/src/Main.qml
+@@ -25,6 +25,10 @@ ApplicationWindow {
+         return activePane && activePane.paneBackend.title.length > 0 ? activePane.paneBackend.title : qsTr("Files")
+     }
+     color: theme.background
++    readonly property bool zoroVisible: theme.zoroEnabled && !chooser
++    readonly property bool zoroWide: zoroVisible && width >= 1150 && !split
++    readonly property real zoroHero: zoroVisible ? (height >= 700 ? 226 : height >= 550 ? 174 : 120) : 0
++    readonly property bool zoroPreviewOpen: zoroVisible && zoroDeck.previewOpen
+ 
+     // Rows and tiles start their drags through this.
+     readonly property alias drags: drags
+@@ -168,12 +172,21 @@ ApplicationWindow {
+         Keys.enabled: !!chooser
+         Keys.onEscapePressed: chooser.cancel()
+ 
++        Image {
++            anchors.fill: parent
++            visible: win.zoroVisible
++            source: win.zoroVisible ? theme.zoroArtwork + "wano-night.png" : ""
++            asynchronous: true
++            fillMode: Image.PreserveAspectCrop
++            opacity: 0.42
++        }
++
+         // The bar across the top; the panes' path bars draw over it.
+         readonly property int barHeight: Math.round(60 * theme.textScale)
+         Rectangle {
+             width: parent.width
+             height: parent.barHeight
+-            color: theme.background
++            color: win.zoroVisible ? "#0c1315" : theme.background
+             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.alpha(theme.foreground, 0.12) }
+         }
+ 
+@@ -186,13 +199,14 @@ ApplicationWindow {
+                 id: sidebar
+                 pane: win.activePane
+                 Layout.topMargin: parent.parent.barHeight
+-                Layout.preferredWidth: Math.round(190 * theme.textScale)
++                Layout.preferredWidth: Math.round((win.zoroVisible ? 218 : 190) * theme.textScale)
+                 Layout.fillHeight: true
+             }
+             Rectangle { Layout.topMargin: parent.parent.barHeight; Layout.fillHeight: true; implicitWidth: 1; color: Qt.alpha(theme.foreground, 0.12) }
+ 
+             FolderPane {
+                 id: leftPane
++                Layout.topMargin: win.zoroHero
+                 barLeft: sidebar.width + 1
+                 Layout.fillWidth: true
+                 Layout.fillHeight: true
+@@ -205,12 +219,26 @@ ApplicationWindow {
+             Rectangle { visible: win.split; Layout.fillHeight: true; implicitWidth: 1; color: Qt.alpha(theme.foreground, 0.12) }
+             Item {
+                 id: splitHost
++                Layout.topMargin: win.zoroHero
+                 visible: win.split
+                 Layout.fillWidth: true
+                 Layout.fillHeight: true
+             }
+         }
+ 
++        ZoroDeck {
++            id: zoroDeck
++            objectName: "zoroDeck"
++            visible: win.zoroVisible
++            x: sidebar.width + 17
++            y: parent.barHeight + 12
++            width: Math.max(0, parent.width - x - 18)
++            height: win.zoroHero - 24
++            compact: !win.zoroWide
++            hostActive: win.active && !win.helpVisible && !leftPane.modalOpen
++            artworkBase: theme.zoroArtwork
++        }
++
+         Loader {
+             id: chooserBar
+             anchors.fill: parent
+diff --git c/src/PlainButton.qml w/src/PlainButton.qml
+index e879bb7..446b877 100644
+--- c/src/PlainButton.qml
++++ w/src/PlainButton.qml
+@@ -27,7 +27,7 @@ AbstractButton {
+     Keys.onEnterPressed: clicked()
+ 
+     background: Rectangle {
+-        radius: Math.min(4, theme.radius)
++        radius: theme.zoroEnabled ? 8 : Math.min(4, theme.radius)
+         color: button.filled ? (button.hovered ? Qt.lighter(button.fill, 1.08) : button.fill)
+              : button.hovered ? Qt.alpha(theme.foreground, 0.10)
+              : Qt.alpha(theme.foreground, 0.05)
+diff --git c/src/PlainField.qml w/src/PlainField.qml
+index 4964de0..55672c9 100644
+--- c/src/PlainField.qml
++++ w/src/PlainField.qml
+@@ -5,8 +5,8 @@ import QtQuick.Controls
+ // and the hint inside it, where it stays (no floating label animation).
+ TextField {
+     id: field
+-    font.family: theme.fontFamily
+-    font.pixelSize: Math.round(13 * theme.textScale)
++    font.family: theme.zoroEnabled ? "Adwaita Sans" : theme.fontFamily
++    font.pixelSize: Math.round(13 * (theme.zoroEnabled ? Math.max(0.95, theme.textScale) : theme.textScale))
+     color: theme.brightForeground
+     selectionColor: theme.accent
+     selectedTextColor: theme.accentForeground
+@@ -22,7 +22,7 @@ TextField {
+         color: theme.darkBackground
+         border.width: 1
+         border.color: field.activeFocus ? theme.accent : Qt.alpha(theme.foreground, 0.18)
+-        radius: Math.min(4, theme.radius)
++        radius: theme.zoroEnabled ? 8 : Math.min(4, theme.radius)
+     }
+ 
+     FolioText {
+diff --git c/src/Sidebar.qml w/src/Sidebar.qml
+index c3ff7c0..1865c0f 100644
+--- c/src/Sidebar.qml
++++ w/src/Sidebar.qml
+@@ -8,7 +8,7 @@ import "Format.js" as Format
+ Rectangle {
+     id: sidebar
+ 
+-    color: theme.background
++    color: theme.zoroEnabled ? "#0b1213" : theme.background
+     // A long sidebar scrolls inside itself instead of spilling over the
+     // status bar below it.
+     clip: true
+@@ -277,11 +277,20 @@ Rectangle {
+         Accessible.name: text
+ 
+         background: Rectangle {
+-            radius: Math.min(4, theme.radius)
++            radius: theme.zoroEnabled ? 9 : Math.min(4, theme.radius)
+             color: row.active || row.dropLit ? Qt.alpha(theme.accent, 0.16)
+                  : row.hovered && row.enabled ? Qt.alpha(theme.foreground, 0.06) : "transparent"
+-            border.width: row.dropLit ? 2 : row.keyed ? 1 : 0
+-            border.color: theme.accent
++            border.width: row.dropLit ? 2 : row.keyed || (theme.zoroEnabled && row.active) ? 1 : 0
++            border.color: row.dropLit || row.keyed ? theme.accent : "#385145"
++            Rectangle {
++                visible: theme.zoroEnabled && row.active
++                width: 3
++                height: 16
++                radius: 1.5
++                anchors.left: parent.left
++                anchors.verticalCenter: parent.verticalCenter
++                color: theme.accent
++            }
+         }
+ 
+         ItemDrop {
+@@ -298,7 +307,7 @@ Rectangle {
+             Glyph {
+                 name: row.mark && row.mark.icon ? row.mark.icon : row.glyph
+                 opacity: row.glyph ? 1 : 0
+-                color: row.active ? theme.brightForeground : theme.foreground
++                color: theme.zoroEnabled ? (row.active ? theme.accent : "#a4bcae") : (row.active ? theme.brightForeground : theme.foreground)
+             }
+             ColumnLayout {
+                 Layout.fillWidth: true
+@@ -376,9 +385,30 @@ Rectangle {
+         }
+     }
+ 
++    Rectangle {
++        visible: theme.zoroEnabled
++        x: 14
++        y: 18
++        width: sidebar.width - 28
++        height: 70
++        radius: 13
++        color: "#14231f"
++        border.color: "#2b4338"
++        Image {
++            x: 14; y: 20; width: 30; height: 30
++            source: theme.zoroEnabled ? theme.zoroArtwork + "icons/lucide-swords.svg" : ""
++        }
++        Column {
++            x: 55; y: 17; spacing: 5
++            Text { text: "WANO"; color: "#e9e8ce"; font.family: theme.fontFamily; font.pixelSize: 17; font.bold: true; font.letterSpacing: 2 }
++            Text { text: "THE SWORDSMAN'S ARCHIVE"; color: "#94b49e"; font.family: theme.fontFamily; font.pixelSize: 7 }
++        }
++    }
++
+     Flickable {
+         id: flick
+         anchors.fill: parent
++        anchors.topMargin: theme.zoroEnabled ? 98 : 0
+         // A long sidebar scrolls to just above the buttons at its foot,
+         // with room under the last row for the fade there.
+         anchors.bottomMargin: viewButtons.item ? viewButtons.implicitHeight + viewButtons.anchors.bottomMargin * 2 : 0
+diff --git c/src/ZoroDeck.qml w/src/ZoroDeck.qml
+new file mode 100644
+index 0000000..20fc21e
+--- /dev/null
++++ w/src/ZoroDeck.qml
+@@ -0,0 +1,304 @@
++import QtQuick
++import QtQuick.Controls
++import QtQuick.Layouts
++import QtCore
++import QtQuick.Effects
++
++// Cinematic, adaptive scene header. Native file pointer/keyboard handlers
++// remain in the panes below; this surface handles only its own artwork.
++Rectangle {
++    id: deck
++    property bool compact: false
++    property bool hostActive: true
++    property url artworkBase: ""
++    property int scene: Math.max(0, Math.min(4, prefs.scene))
++    property int previousScene: scene
++    property real reveal: 1
++    readonly property var scenes: [
++        {file: "serious.png", name: "Quiet resolve", era: "PIRATE HUNTER", accent: "#a5d4ac", line: "Three blades. One promise.", lift: 0},
++        {file: "enma.png", name: "Enma", era: "WANO COUNTRY", accent: "#c5a7f0", line: "A blade that tests its master.", lift: 0.2},
++        {file: "santoryu.png", name: "Three-Sword Style", era: "SANTORYU", accent: "#a4d7c8", line: "Wado Ichimonji · Enma · Sandai Kitetsu", lift: 0.32},
++        {file: "king-of-hell.png", name: "King of Hell", era: "ONIGASHIMA", accent: "#b1e7a2", line: "Resolve, sharpened into Haki.", lift: 0.4},
++        {file: "nothing-happened.png", name: "Nothing happened.", era: "THRILLER BARK", accent: "#d6ccaa", line: "The strength to stand for your crew.", lift: 0}
++    ]
++    readonly property color sceneAccent: scenes[scene].accent
++    readonly property bool shortHeader: height < 130
++    readonly property bool previewOpen: fullPose.visible
++    color: "#15241f"
++    radius: 18
++    border.color: "#3a5141"
++    border.width: 1
++    clip: true
++    layer.enabled: true
++    layer.effect: MultiEffect {
++        maskEnabled: true
++        maskSource: headerMask
++        maskThresholdMin: 0.5
++        maskSpreadAtMin: 1
++    }
++    implicitWidth: 900
++    implicitHeight: 202
++
++    Rectangle {
++        id: headerMask
++        width: deck.width; height: deck.height
++        radius: 18
++        color: "white"
++        visible: false
++        layer.enabled: true
++    }
++
++    Settings {
++        id: prefs
++        category: "Zoro"
++        property int scene: 0
++        property bool automatic: true
++    }
++    function selectScene(index) {
++        const next = (index + scenes.length) % scenes.length
++        if (next === scene)
++            return
++        previousScene = scene
++        scene = next
++        prefs.scene = next
++        transition.restart()
++        if (rotationTimer.running)
++            rotationTimer.restart()
++    }
++    function asset(name) {
++        return deck.visible && deck.artworkBase.toString().length > 0 ? deck.artworkBase.toString() + name : ""
++    }
++    Shortcut { sequence: "Alt+Shift+Z"; enabled: deck.visible && deck.hostActive; onActivated: deck.selectScene(deck.scene + 1) }
++    Shortcut { sequence: "Alt+Shift+P"; enabled: deck.visible && deck.hostActive; onActivated: prefs.automatic = !prefs.automatic }
++    Timer {
++        id: rotationTimer
++        objectName: "zoroRotationTimer"
++        interval: 60000
++        repeat: true
++        running: deck.visible && deck.hostActive && prefs.automatic && !artHover.hovered && !fullPose.visible
++        onTriggered: deck.selectScene(deck.scene + 1)
++    }
++    SequentialAnimation {
++        id: transition
++        PropertyAction { target: deck; property: "reveal"; value: 0 }
++        NumberAnimation { target: deck; property: "reveal"; to: 1; duration: 550; easing.type: Easing.InOutCubic }
++    }
++
++    Image {
++        anchors.fill: parent
++        source: deck.asset("wano-night.png")
++        asynchronous: true
++        fillMode: Image.PreserveAspectCrop
++        opacity: 0.65
++    }
++    Rectangle {
++        anchors.fill: parent
++        gradient: Gradient {
++            orientation: Gradient.Horizontal
++            GradientStop { position: 0; color: "#ec182720" }
++            GradientStop { position: 0.55; color: "#a014201c" }
++            GradientStop { position: 1; color: "#30121e18" }
++        }
++    }
++    Text {
++        x: parent.width * 0.55; y: -25
++        text: "三刀流"
++        color: Qt.alpha(deck.sceneAccent, 0.07)
++        font.pixelSize: deck.height * 0.9
++        font.bold: true
++    }
++    Rectangle {
++        x: 0; y: 24; width: 3; height: parent.height - 48; radius: 1.5
++        color: deck.sceneAccent
++    }
++
++    Column {
++        x: 26
++        y: deck.shortHeader ? 10 : 21
++        width: Math.max(210, deck.width * 0.53)
++        spacing: deck.shortHeader ? 3 : 7
++        Text {
++            visible: !deck.shortHeader
++            text: "THE WANO COLLECTION  /  RORONOA ZORO"
++            color: "#c9bf98"
++            font.family: theme.fontFamily
++            font.pixelSize: 9
++            font.letterSpacing: 0.6
++        }
++        Text {
++            text: "Wano Archive"
++            color: "#f0eed8"
++            font.family: "sans-serif"
++            font.pixelSize: deck.shortHeader ? 23 : 35
++            font.weight: Font.DemiBold
++            font.letterSpacing: -0.6
++        }
++        Text {
++            text: deck.scenes[deck.scene].name
++            color: deck.sceneAccent
++            font.family: theme.fontFamily
++            font.pixelSize: deck.shortHeader ? 9 : 12
++        }
++        Text {
++            visible: deck.height > 180
++            text: deck.scenes[deck.scene].line
++            color: "#b5c5b8"
++            font.family: theme.fontFamily
++            font.pixelSize: 10
++        }
++    }
++
++    Item {
++        id: artwork
++        anchors.right: parent.right
++        height: parent.height
++        width: Math.max(180, parent.width * 0.45)
++        clip: true
++        Image {
++            width: Math.min(420, parent.width * 0.94)
++            height: width * 1.5
++            anchors.horizontalCenter: parent.horizontalCenter
++            y: -deck.height * deck.scenes[deck.previousScene].lift
++            source: deck.asset(deck.scenes[deck.previousScene].file)
++            asynchronous: true
++            sourceSize: Qt.size(800, 1200)
++            fillMode: Image.PreserveAspectFit
++            opacity: 1 - deck.reveal
++        }
++        Image {
++            id: portrait
++            objectName: "zoroPortrait"
++            width: Math.min(420, parent.width * 0.94)
++            height: width * 1.5
++            anchors.horizontalCenter: parent.horizontalCenter
++            y: -deck.height * deck.scenes[deck.scene].lift
++            source: deck.asset(deck.scenes[deck.scene].file)
++            asynchronous: true
++            sourceSize: Qt.size(800, 1200)
++            fillMode: Image.PreserveAspectFit
++            opacity: deck.reveal
++            scale: artHover.hovered && deck.hostActive ? 1.035 : 1
++            Behavior on scale { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
++            transform: Translate {
++                x: artHover.hovered && deck.hostActive ? (artHover.point.position.x / Math.max(1, artwork.width) - 0.5) * 9 : 0
++                Behavior on x { NumberAnimation { duration: 180 } }
++            }
++        }
++        HoverHandler { id: artHover; enabled: deck.hostActive }
++        TapHandler {
++            enabled: deck.hostActive
++            onTapped: slash.restart()
++            onDoubleTapped: deck.selectScene(deck.scene + 1)
++        }
++        Rectangle {
++            id: slashLine
++            width: 2; height: parent.height * 0.85
++            x: parent.width * 0.5; y: parent.height * 0.05
++            rotation: 38; color: deck.sceneAccent; opacity: 0
++        }
++        SequentialAnimation {
++            id: slash
++            PropertyAction { target: slashLine; property: "opacity"; value: 0.85 }
++            NumberAnimation { target: slashLine; property: "opacity"; to: 0; duration: 320 }
++        }
++    }
++
++    Row {
++        id: controls
++        x: 26
++        anchors.bottom: parent.bottom
++        anchors.bottomMargin: deck.shortHeader ? 9 : 15
++        spacing: 5
++        Repeater {
++            model: 5
++            Button {
++                required property int index
++                objectName: "zoroPose" + index
++                width: deck.shortHeader || deck.width < 650 ? 29 : 38
++                height: deck.shortHeader ? 25 : 35
++                padding: 0
++                leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
++                Accessible.name: deck.scenes[index].name
++                onClicked: deck.selectScene(index)
++                ToolTip.visible: hovered
++                ToolTip.text: deck.scenes[index].name
++                contentItem: Image {
++                    source: deck.asset(deck.scenes[parent.index].file)
++                    asynchronous: true
++                    sourceSize: Qt.size(60, 90)
++                    fillMode: Image.PreserveAspectFit
++                    opacity: deck.scene === parent.index ? 1 : 0.62
++                }
++                background: Rectangle {
++                    radius: 7
++                    color: deck.scene === parent.index ? "#355141" : (parent.hovered ? "#253c31" : "#12221b")
++                    border.color: deck.scene === parent.index ? deck.sceneAccent : "#3b4a3d"
++                }
++            }
++        }
++        Button {
++            id: automatic
++            objectName: "zoroAuto"
++            width: 45
++            height: deck.shortHeader ? 25 : 35
++            padding: 0
++            leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
++            text: prefs.automatic ? "Auto" : "Hold"
++            Accessible.name: prefs.automatic ? "Pause automatic poses" : "Resume automatic poses"
++            onClicked: prefs.automatic = !prefs.automatic
++            ToolTip.visible: hovered
++            ToolTip.text: "Double-click Zoro or Alt+Shift+Z: next pose. Alt+Shift+P: pause."
++            contentItem: Text {
++                text: automatic.text
++                color: prefs.automatic ? deck.sceneAccent : "#b1baac"
++                font.family: theme.fontFamily; font.pixelSize: 9
++                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
++            }
++            background: Rectangle { color: "#18281f"; radius: 7; border.color: "#445640" }
++        }
++    }
++    Button {
++        objectName: "zoroExpand"
++        anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 12
++        width: 28; height: 28; padding: 6
++        leftPadding: 5; rightPadding: 5; topPadding: 5; bottomPadding: 5
++        Accessible.name: "View the full Zoro pose"
++        ToolTip.visible: hovered
++        ToolTip.text: "View full pose"
++        onClicked: fullPose.open()
++        contentItem: Image { source: deck.asset("icons/lucide-maximize-2.svg"); fillMode: Image.PreserveAspectFit }
++        background: Rectangle { color: "#c00b1510"; radius: 7; border.color: "#42604a" }
++    }
++    Popup {
++        id: fullPose
++        objectName: "zoroFullPose"
++        parent: Overlay.overlay
++        width: Math.min(600, parent ? parent.width - 40 : 600)
++        height: Math.min(850, parent ? parent.height - 40 : 850)
++        x: parent ? (parent.width - width) / 2 : 0
++        y: parent ? (parent.height - height) / 2 : 0
++        modal: true
++        focus: true
++        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
++        background: Rectangle { color: "#0c1512"; radius: 20; border.color: deck.sceneAccent }
++        contentItem: Item {
++            Loader {
++                anchors.fill: parent
++                active: fullPose.visible
++                sourceComponent: Image {
++                    source: deck.asset(deck.scenes[deck.scene].file)
++                    fillMode: Image.PreserveAspectFit
++                    asynchronous: true
++                }
++            }
++            Button {
++                anchors.right: parent.right; anchors.top: parent.top
++                width: 32; height: 32; padding: 0
++                leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
++                text: "×"
++                Accessible.name: "Close full pose"
++                onClicked: fullPose.close()
++            }
++        }
++    }
++}
+diff --git c/src/main.cpp w/src/main.cpp
+index 3a2008c..d235000 100644
+--- c/src/main.cpp
++++ w/src/main.cpp
+@@ -76,6 +76,7 @@ static bool isQtPass2Valued(const char *name) {
+ struct PreQtArgs {
+     int helpExit = -1;
+     bool chooser = false;
++    bool fileManagerService = false;
+     std::vector<char *> chooserArgv;
+ };
+ 
+@@ -145,6 +146,8 @@ static PreQtArgs parsePreQtArgs(int argc, char *argv[]) {
+             if (i + 1 < pass2.size() && qstrcmp(pass2[i + 1], "--") != 0)
+                 ++i;
+         }
++        if (!isPreview && !result.chooser && qstrcmp(pass2[i], "--file-manager-service") == 0)
++            result.fileManagerService = true;
+     }
+     return result;
+ }
+@@ -275,7 +278,8 @@ struct Session {
+     QQmlEngine engine;
+     Windows windows;
+ 
+-    Session() : plugins(translator.language()), windows(&engine, &plugins, &places) {
++    Session() : places(qEnvironmentVariable("FOLIO_DEMO_HOME")),
++                plugins(translator.language()), windows(&engine, &plugins, &places) {
+         // Installed before anything is translated, and every qsTr() binding is
+         // re-evaluated when the Omarchy language changes.
+         QCoreApplication::installTranslator(&translator);
+@@ -302,6 +306,11 @@ int main(int argc, char *argv[]) {
+     PreQtArgs preQt = parsePreQtArgs(argc, argv);
+     if (preQt.helpExit >= 0)
+         return preQt.helpExit;
++    // A deliberately disabled session bus cannot serve FileManager1. Exit
++    // before GUI/platform initialization or portal waits in headless checks.
++    if (preQt.fileManagerService && qEnvironmentVariableIsSet("DBUS_SESSION_BUS_ADDRESS")
++        && qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS").isEmpty())
++        return 1;
+ 
+     int appArgc = argc;
+     char **appArgv = argv;
+@@ -388,7 +397,8 @@ int main(int argc, char *argv[]) {
+     const QString start = Windows::startPath(target, &select);
+     if (!windows->open(start, select))
+         return 1;
+-    FileManager1::registerOn(windows);
++    if (qEnvironmentVariableIsEmpty("FOLIO_DEMO_HOME"))
++        FileManager1::registerOn(windows);
+ 
+     return app.exec();
+ }
+diff --git c/src/places.cpp w/src/places.cpp
+index 6bc8cbb..67fb2e3 100644
+--- c/src/places.cpp
++++ w/src/places.cpp
+@@ -529,6 +529,9 @@ QList<Places::Mount> Places::readMounts() {
+ }
+ 
+ void Places::refreshDevices() {
++    // Opt-in presentation demo: avoid exposing personal drive names in screenshots.
++    if (!qEnvironmentVariable("FOLIO_DEMO_HOME").isEmpty())
++        return;
+     // One reading at a time: a filesystem that hangs holds up only the
+     // next reading, never a pile of them, and never the window.
+     if (m_mounts.isRunning()) {
+diff --git c/src/theme.cpp w/src/theme.cpp
+index bee4de2..c9584e5 100644
+--- c/src/theme.cpp
++++ w/src/theme.cpp
+@@ -16,6 +16,7 @@
+ #include <QJsonObject>
+ #include <QRegularExpression>
+ #include <QStandardPaths>
++#include <QUrl>
+ #include <algorithm>
+ #include <cmath>
+ #include <utility>
+@@ -253,10 +254,13 @@ void Theme::reload() {
+     // A theme switch replaces symlinks and files, so watch the parents too and
+     // re-arm after every change. Watching the nearest existing ancestor means
+     // installing Omarchy later works without restarting the app.
+-    armPathWatch(m_watcher, {m_directory, m_directory + "/theme", m_directory + "/theme/colors.toml",
+-                             m_directory + "/theme/shell.toml"}, true);
+-
+-    const Palette palette = readPalette(m_directory + "/theme/colors.toml");
++    const QString personal = m_liveDesktop ? qEnvironmentVariable("FOLIO_THEME_FILE") : QString();
++    QStringList watched{m_directory, m_directory + "/theme", m_directory + "/theme/colors.toml",
++                        m_directory + "/theme/shell.toml"};
++    if (!personal.isEmpty())
++        watched << personal;
++    armPathWatch(m_watcher, watched, true);
++    const Palette palette = readPalette(personal.isEmpty() ? m_directory + "/theme/colors.toml" : personal);
+     if (palette.colors != m_colors || palette.light != m_light) {
+         m_colors = palette.colors;
+         m_light = palette.light;
+@@ -267,6 +271,11 @@ void Theme::reload() {
+         readSystemFont(false);
+ }
+ 
++QString Theme::zoroArtwork() const {
++    const QString path = qEnvironmentVariable("FOLIO_ZORO_ASSETS");
++    return path.isEmpty() ? QString() : QUrl::fromLocalFile(path + "/").toString();
++}
++
+ // Folio's text sizes are drawn for Omarchy's default text size, 11pt, at
+ // which its base text is 13px; the system's size scales them from 0.75x up to
+ // 2.0x so every stop of `omarchy display text size` (9–20px) and accessibility
+diff --git c/src/theme.h w/src/theme.h
+index f05c30b..b20ad0f 100644
+--- c/src/theme.h
++++ w/src/theme.h
+@@ -44,6 +44,9 @@ class Theme : public QObject {
+     // the application's font at its own size.
+     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY fontChanged)
+     Q_PROPERTY(qreal textScale READ textScale NOTIFY fontChanged)
++    // Personal, opt-in artwork; packaged Folio and chooser behavior stay independent.
++    Q_PROPERTY(bool zoroEnabled READ zoroEnabled CONSTANT)
++    Q_PROPERTY(QString zoroArtwork READ zoroArtwork CONSTANT)
+ 
+ public:
+     // `events` is Hyprland's event socket; with neither it nor `hyprctl`
+@@ -74,6 +77,8 @@ public:
+     QColor folderFill() const { return m_folderFill; }
+     QString fontFamily() const { return m_fontFamily; }
+     qreal textScale() const { return m_textScale; }
++    bool zoroEnabled() const { return !qEnvironmentVariable("FOLIO_ZORO_ASSETS").isEmpty(); }
++    QString zoroArtwork() const;
+ 
+     // Follows the system's fixed-width font from now on, as the application's
+     // font and through fontFamily and textScale: when the platform theme says
+diff --git c/src/windows.cpp w/src/windows.cpp
+index c4b29c9..4520d18 100644
+--- c/src/windows.cpp
++++ w/src/windows.cpp
+@@ -66,7 +66,7 @@ Windows::Pane Windows::makePane(QQmlComponent &component, QQmlContext *parent, Q
+     // comes from the contexts above it, shared.
+     Pane pane;
+     pane.context = new QQmlContext(parent, this);
+-    pane.backend = new Backend({}, this);
++    pane.backend = new Backend(qEnvironmentVariable("FOLIO_DEMO_HOME"), this);
+     pane.backend->setPlugins(m_plugins);
+     if (m_places)
+         pane.backend->setPlaces(m_places);
+diff --git c/tests/test_zoro.cpp w/tests/test_zoro.cpp
+new file mode 100644
+index 0000000..8ddec04
+--- /dev/null
++++ w/tests/test_zoro.cpp
+@@ -0,0 +1,147 @@
++#include "test_helpers.h"
++#include <QImage>
++
++class ZoroTests : public FolioTestBase {
++    Q_OBJECT
++private slots:
++    void personalPaletteIsScopedAndReloads() {
++        QTemporaryDir dir;
++        const QString palette = dir.filePath("colors.toml");
++        write(palette, "mode = \"dark\"\nbackground = \"#101812\"\naccent = \"#98cf96\"\n");
++        const auto profile = envGuard("FOLIO_THEME_FILE", palette);
++        const auto assets = envGuard("FOLIO_ZORO_ASSETS", dir.path());
++        const auto hypr = envGuard("HYPRLAND_INSTANCE_SIGNATURE", QByteArray());
++        Theme personal;
++        QCOMPARE(personal.background(), QColor("#101812"));
++        QCOMPARE(personal.accent(), QColor("#98cf96"));
++        QVERIFY(personal.zoroEnabled());
++        QCOMPARE(QUrl(personal.zoroArtwork()).toLocalFile(), dir.path() + '/');
++        Theme explicitDirectory(dir.path());
++        QCOMPARE(explicitDirectory.accent(), QColor("#FFD60A"));
++        write(palette, "mode = \"dark\"\nbackground = \"#101812\"\naccent = \"#c3a3ef\"\n");
++        QTRY_COMPARE(personal.accent(), QColor("#c3a3ef"));
++    }
++
++    void posesLoadAndControlsStayInBounds() {
++        QTemporaryDir dir;
++        for (const auto &name : {"serious", "enma", "santoryu", "king-of-hell", "nothing-happened"}) {
++            QImage image(32, 48, QImage::Format_ARGB32);
++            image.fill(Qt::green);
++            QVERIFY(image.save(dir.filePath(QString::fromLatin1(name) + ".png")));
++        }
++        const auto assets = envGuard("FOLIO_ZORO_ASSETS", dir.path());
++        Theme theme(dir.path());
++        QQmlEngine engine;
++        engine.rootContext()->setContextProperty("theme", &theme);
++        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(FOLIO_ZORO_QML)));
++        std::unique_ptr<QObject> object(component.create());
++        QVERIFY2(object, qPrintable(component.errorString()));
++        auto *root = qobject_cast<QQuickItem *>(object.get());
++        QVERIFY(root);
++        root->setProperty("artworkBase", QUrl::fromLocalFile(dir.path() + '/'));
++        root->setProperty("hostActive", false);
++        auto *timer = root->findChild<QObject *>("zoroRotationTimer");
++        auto *portrait = root->findChild<QObject *>("zoroPortrait");
++        QVERIFY(timer && portrait);
++        QVERIFY(!timer->property("running").toBool());
++        for (const QSize size : {QSize(320, 650), QSize(900, 184), QSize(720, 120)}) {
++            root->setSize(size);
++            root->setProperty("compact", size.width() > 500);
++            QCoreApplication::processEvents();
++            for (int i = 0; i < 5; ++i) {
++                QVERIFY(QMetaObject::invokeMethod(root, "selectScene", Q_ARG(QVariant, i)));
++                QCOMPARE(root->property("scene").toInt(), i);
++                QVERIFY(!timer->property("running").toBool());
++                QTRY_COMPARE(portrait->property("status").toInt(), 1); // Image.Ready
++                QVERIFY(portrait->property("source").toUrl().isLocalFile());
++                auto *button = findVisibleItem(root, [i](QQuickItem *item) {
++                    return item->objectName() == QStringLiteral("zoroPose%1").arg(i);
++                });
++                QVERIFY(button);
++                auto *thumbnail = button->property("contentItem").value<QQuickItem *>();
++                QVERIFY(thumbnail && thumbnail->width() > 10 && thumbnail->height() > 10);
++                QTRY_COMPARE(thumbnail->property("status").toInt(), 1);
++                const QRectF bounds(button->mapToItem(root, QPointF()), button->size());
++                QVERIFY2(root->boundingRect().contains(bounds), qPrintable(QString::number(i)));
++            }
++        }
++    }
++
++    void nativeFilesAndResponsiveLayoutArePreserved() {
++        QTemporaryDir folder;
++        write(folder.filePath("hello.txt"), "Hello");
++        const auto assets = envGuard("FOLIO_ZORO_ASSETS", folder.path());
++        FolioWindowFixture fixture(folder.path(), folder.path(), "grid", QSize(1400, 900), 1);
++        QVERIFY(fixture.ready);
++        QVERIFY(fixture.window->property("zoroWide").toBool());
++        auto *deck = fixture.window->findChild<QQuickItem *>("zoroDeck");
++        QVERIFY(deck && deck->isVisible());
++        QVERIFY(deck->width() > 900 && fixture.leftPane->width() > 700);
++        QCOMPARE(deck->height(), 202.0);
++        fixture.window->resize(900, 700);
++        QTRY_VERIFY(!fixture.window->property("zoroWide").toBool());
++        QTRY_COMPARE(deck->height(), 202.0);
++        QCOMPARE(fixture.leftBackend->folder()->count(), 1);
++        fixture.window->resize(720, 460);
++        QTRY_COMPARE(deck->height(), 96.0);
++        QVERIFY(fixture.leftPane->height() >= 300);
++        QCOMPARE(fixture.leftBackend->folder()->count(), 1);
++    }
++
++    void artworkHoverDoubleClickAndPause() {
++        QTemporaryDir folder;
++        QTemporaryDir art;
++        write(folder.filePath("hello.txt"), "Hello");
++        for (const auto &name : {"serious", "enma", "santoryu", "king-of-hell", "nothing-happened"}) {
++            QImage image(32, 48, QImage::Format_ARGB32);
++            image.fill(Qt::green);
++            QVERIFY(image.save(art.filePath(QString::fromLatin1(name) + ".png")));
++        }
++        const auto assets = envGuard("FOLIO_ZORO_ASSETS", art.path());
++        FolioWindowFixture fixture(folder.path(), folder.path(), "grid", QSize(1400, 900), 1);
++        QVERIFY(fixture.ready);
++        auto *deck = fixture.window->findChild<QQuickItem *>("zoroDeck");
++        auto *portrait = fixture.window->findChild<QQuickItem *>("zoroPortrait");
++        auto *automatic = fixture.window->findChild<QQuickItem *>("zoroAuto");
++        auto *timer = fixture.window->findChild<QObject *>("zoroRotationTimer");
++        QVERIFY(deck && portrait && automatic && timer);
++        QTRY_COMPARE(portrait->property("status").toInt(), 1);
++        const QPoint at = portrait->parentItem()->mapToScene(portrait->parentItem()->boundingRect().center()).toPoint();
++        QTest::mouseMove(fixture.window, at);
++        QTRY_VERIFY(portrait->scale() > 1.01);
++        QVERIFY(!timer->property("running").toBool()); // hovering holds the pose
++        QTest::mouseMove(fixture.window, QPoint(300, 100));
++        QTRY_COMPARE(portrait->scale(), 1.0);
++        QTRY_VERIFY(timer->property("running").toBool());
++        const QPoint autoAt = automatic->mapToScene(automatic->boundingRect().center()).toPoint();
++        QTest::mouseClick(fixture.window, Qt::LeftButton, Qt::NoModifier, autoAt, 20);
++        QTRY_VERIFY(!timer->property("running").toBool());
++        const int before = deck->property("scene").toInt();
++        QTest::mouseClick(fixture.window, Qt::LeftButton, Qt::NoModifier, at, 20);
++        QTest::qWait(80);
++        QTest::mouseClick(fixture.window, Qt::LeftButton, Qt::NoModifier, at, 20);
++        QTRY_COMPARE(deck->property("scene").toInt(), (before + 1) % 5);
++        QTest::mouseMove(fixture.window, QPoint(300, 100));
++        QVERIFY(!timer->property("running").toBool()); // manual switching never overrides Hold
++        QTest::keyClick(fixture.window, Qt::Key_Z, Qt::AltModifier | Qt::ShiftModifier);
++        QTRY_COMPARE(deck->property("scene").toInt(), (before + 2) % 5);
++        QTest::keyClick(fixture.window, Qt::Key_P, Qt::AltModifier | Qt::ShiftModifier);
++        QTRY_VERIFY(timer->property("running").toBool());
++        auto *expand = fixture.window->findChild<QQuickItem *>("zoroExpand");
++        auto *fullPose = fixture.window->findChild<QObject *>("zoroFullPose");
++        QVERIFY(expand && fullPose);
++        const QPoint expandAt = expand->mapToScene(expand->boundingRect().center()).toPoint();
++        QTest::mouseClick(fixture.window, Qt::LeftButton, Qt::NoModifier, expandAt, 20);
++        QTRY_VERIFY(fullPose->property("visible").toBool());
++        QVERIFY(fixture.leftPane->property("modalOpen").toBool());
++        QVERIFY(!timer->property("running").toBool());
++        QTest::keyClick(fixture.window, Qt::Key_Escape);
++        QTRY_VERIFY(!fullPose->property("visible").toBool());
++        deck->setProperty("hostActive", false);
++        QTRY_VERIFY(!timer->property("running").toBool());
++        QCOMPARE(fixture.leftBackend->folder()->count(), 1);
++    }
++};
++
++QTEST_MAIN(ZoroTests)
++#include "test_zoro.moc"

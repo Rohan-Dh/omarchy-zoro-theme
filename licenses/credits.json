@@ -1,0 +1,33 @@
+{
+  "Colloid": {
+    "url": "https://github.com/vinceliuice/Colloid-icon-theme",
+    "license": "GPL-3.0",
+    "use": "Jade-adapted folder SVGs in assets/icons; full license in licenses/Colloid-LICENSE."
+  },
+  "Lucide": {
+    "url": "https://github.com/lucide-icons/lucide",
+    "license": "ISC",
+    "use": "Jade-adapted swords and expand SVGs in assets/icons; license in licenses/Lucide-LICENSE."
+  },
+  "Visual references": [
+    "https://omarchy.org/themes/",
+    "https://github.com/omacom/omarchy-osaka-jade-theme",
+    "https://github.com/rafalyovson/omarchy-jade-crane-dark-theme",
+    "https://github.com/ForrestKnight/omarchy-forest-night-theme"
+  ],
+  "One Piece gallery theme": {
+    "url": "https://github.com/SpendIce/omarchy-one-piece-theme",
+    "use": "Viewed for inspiration only; no assets or code copied because no license was declared."
+  },
+  "Generated art": {
+    "tool": "Built-in image_gen",
+    "files": [
+      "assets/artwork/serious.png",
+      "assets/artwork/enma.png",
+      "assets/artwork/santoryu.png",
+      "assets/artwork/king-of-hell.png",
+      "assets/artwork/nothing-happened.png",
+      "assets/artwork/wano-night.png"
+    ]
+  }
+}

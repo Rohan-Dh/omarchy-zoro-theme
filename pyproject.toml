@@ -1,0 +1,11 @@
+[project]
+name = "omarchy-zoro-theme"
+version = "0.1.0"
+description = "Wano Archive: a One Piece Zoro theme for Omarchy's Folio file manager"
+requires-python = ">=3.12"
+license = "MIT"
+keywords = ["omarchy", "zoro", "one-piece", "folio", "linux-theme", "file-manager"]
+
+[project.urls]
+Homepage = "https://github.com/Rohan-Dh/omarchy-zoro-theme"
+Issues = "https://github.com/Rohan-Dh/omarchy-zoro-theme/issues"
